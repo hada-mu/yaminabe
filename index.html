@@ -67,6 +67,30 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--pink);outline-o
 .dex div{border:2px solid var(--line);border-radius:14px;padding:10px;font-size:14px;background:var(--card)}
 .dex b{display:block;font-size:16px}
 input.pass{border:2px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--card);font-size:18px;width:min(280px,100%)}
+/* 演出 */
+.tap{text-align:right;color:var(--sub);font-size:13px;margin:6px 0 0}
+.unit{position:relative;transition:filter .6s,opacity .6s,transform .6s}
+.inL{animation:inL .8s cubic-bezier(.2,1.4,.4,1) both}.inR{animation:inR .8s cubic-bezier(.2,1.4,.4,1) both}
+@keyframes inL{from{transform:translateX(-110%) rotate(-10deg);opacity:0}}
+@keyframes inR{from{transform:translateX(110%) rotate(10deg);opacity:0}}
+.vsStamp{display:inline-block;font-size:clamp(34px,5vw,48px);font-weight:800;color:var(--red);animation:stamp .55s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes stamp{from{transform:scale(4) rotate(-20deg);opacity:0}}
+.shake{animation:shake .5s}
+@keyframes shake{15%{transform:translate(-10px,5px)}30%{transform:translate(9px,-6px)}50%{transform:translate(-7px,4px)}70%{transform:translate(5px,-3px)}85%{transform:translate(-2px,1px)}}
+.flash{position:fixed;inset:0;background:#fff;pointer-events:none;z-index:20;animation:flash .6s forwards}
+@keyframes flash{from{opacity:.9}to{opacity:0}}
+.banner{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:15}
+.banner span{font-size:clamp(44px,10vw,96px);font-weight:800;color:var(--soup);-webkit-text-stroke:3px #2b1408;paint-order:stroke;animation:banner 1.4s forwards;white-space:nowrap}
+@keyframes banner{0%{transform:scale(3);opacity:0}22%{transform:scale(1);opacity:1}78%{transform:scale(1.05);opacity:1}100%{transform:scale(.9);opacity:0}}
+.play li.last{font-weight:800;font-size:18px;border:3px solid var(--red);background:var(--card)}
+.unit.win{box-shadow:0 0 0 4px var(--soup),0 0 30px var(--soup);animation:winPop .7s}
+@keyframes winPop{40%{transform:scale(1.06)}}
+.unit.lose{filter:grayscale(1);opacity:.55;transform:rotate(-3deg) scale(.97)}
+.winStamp{position:absolute;top:-16px;right:-6px;background:var(--red);color:#fff;font-weight:800;font-size:22px;padding:2px 14px;border-radius:10px;transform:rotate(8deg);animation:stamp .5s cubic-bezier(.2,1.6,.4,1) both;z-index:2}
+.confetti{position:fixed;top:-24px;width:10px;height:16px;z-index:16;pointer-events:none;animation:fall var(--d) cubic-bezier(.3,.6,.6,1) forwards}
+@keyframes fall{to{transform:translate(var(--x),110vh) rotate(var(--r))}}
+.code{font-size:44px;font-weight:800;letter-spacing:.15em;font-variant-numeric:tabular-nums}
+.field{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
 </style>
 </head>
 <body>
@@ -98,7 +122,7 @@ input.pass{border:2px solid var(--line);border-radius:12px;padding:10px 14px;bac
 
 <script>
 {
-// 中継（Cloudflare Worker）の場所。公開するときにここへURLを入れる。空なら同じ場所（ローカルの試験用サーバー）
+// 中継（Cloudflare Worker）の場所。ローカルの試験用サーバーで開いたときは同じ場所を使う
 const API_URL = location.hostname === 'localhost' ? '' : 'https://yaminabe.ayutomo0897.workers.dev';
 const API = new URLSearchParams(location.search).get('api') || API_URL;
 const WIN_NEED = 2, MAX_ROUND = 5;
@@ -113,8 +137,9 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 
-let WORDS = [], RULES = { hand: 7, pickMin: 2, pickMax: 3 }, MOCK = false;
-const st = { mode: 'cpu', names: ['あなた', 'CPU'], wins: [0, 0], results: [], round: 1, hands: [[], []], picks: [null, null], sel: [], turn: 0 };
+let WORDS = [], RULES = { hand: 7, pickMin: 2, pickMax: 3 }, MOCK = false, FB_CONFIG = null;
+// mode: cpu / 2p / online。seat：オンラインで自分が 0（部屋を作った人）か 1（入った人）か
+const st = { mode: 'cpu', names: ['あなた', 'CPU'], seat: null, wins: [0, 0], results: [], round: 1, hands: [[], []], picks: [null, null], sel: [], started: false, game: -1 };
 
 async function api(path, body) {
   const r = await fetch(API + path, {
@@ -134,10 +159,36 @@ function pot(words = [], text = '', boil = false) {
   el.querySelector('.res').textContent = text;
   return el;
 }
+const nameOf = p => st.names[p] + (st.mode === 'online' && st.seat === p ? '（あなた）' : '');
 function renderScore() {
   if (!st.started) { $('score').innerHTML = ''; return; }
   const d = p => Array.from({ length: WIN_NEED }, (_, i) => `<i class="${st.wins[p] > i ? 'w' : ''}"></i>`).join('');
-  $('score').innerHTML = `<span>${esc(st.names[0])}</span><span class="dots">${d(0)}</span><span>第${st.round}ラウンド</span><span class="dots">${d(1)}</span><span>${esc(st.names[1])}</span>`;
+  $('score').innerHTML = `<span>${esc(nameOf(0))}</span><span class="dots">${d(0)}</span><span>第${st.round}ラウンド</span><span class="dots">${d(1)}</span><span>${esc(nameOf(1))}</span>`;
+}
+
+// ---- 演出の道具。画面をタップすると、文字送りや待ち時間を飛ばせる ----
+let skipFn = null;
+document.addEventListener('click', e => { if (skipFn && !e.target.closest('button,input,a,label')) skipFn(); });
+function wait(ms) {
+  return new Promise(res => { const done = () => { clearTimeout(t); if (skipFn === done) skipFn = null; res(); }; const t = setTimeout(done, ms); skipFn = done; });
+}
+async function type(el, text, cps) {
+  let skipped = false; const me = () => { skipped = true; }; skipFn = me;
+  for (let i = 1; i <= text.length && !skipped; i++) { el.textContent = text.slice(0, i); await sleep(1000 / cps); }
+  el.textContent = text; if (skipFn === me) skipFn = null;
+}
+const readMs = text => 1000 + text.length * 45; // 打ち終わってから読み終えるまでの余裕
+function shake() { app.classList.remove('shake'); void app.offsetWidth; app.classList.add('shake'); }
+function flash() { const f = document.createElement('div'); f.className = 'flash'; document.body.append(f); setTimeout(() => f.remove(), 700); }
+function banner(text) { const b = document.createElement('div'); b.className = 'banner'; b.innerHTML = `<span>${esc(text)}</span>`; document.body.append(b); setTimeout(() => b.remove(), 1500); }
+function confetti() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const cols = ['#e2412b', '#f2b631', '#ff6fa3', '#5bc0eb', '#9bc53d', '#fff'];
+  for (let i = 0; i < 70; i++) {
+    const c = document.createElement('i'); c.className = 'confetti';
+    c.style.cssText = `left:${Math.random() * 100}vw;background:${cols[i % cols.length]};--x:${(Math.random() - .5) * 200}px;--r:${Math.random() * 900}deg;--d:${2 + Math.random() * 2}s;animation-delay:${Math.random() * .6}s`;
+    document.body.append(c); setTimeout(() => c.remove(), 5000);
+  }
 }
 
 // ---- 起動・合言葉 ----
@@ -146,12 +197,13 @@ if (location.hash.length > 1) {
   store.set('yaminabePass', decodeURIComponent(location.hash.slice(1)).trim());
   history.replaceState(null, '', location.pathname + location.search);
 }
+const roomParam = new URLSearchParams(location.search).get('room');
 async function boot() {
   app.innerHTML = `<div class="panel center"><div class="msg">鍋を温めています…</div></div>`;
   try {
     const d = await api('/words');
-    WORDS = d.words; RULES = d.rules; MOCK = d.mock;
-    title();
+    WORDS = d.words; RULES = d.rules; MOCK = d.mock; FB_CONFIG = d.firebase || null;
+    if (roomParam) lobby(roomParam); else title();
   } catch (e) {
     if (e.code === 'pass') return askPass(store.get('yaminabePass', '') ? '合言葉がちがうみたい。' : '');
     app.innerHTML = `<div class="panel center"><div class="msg">鍋につながらない</div><p class="sub">${esc(e.message)}</p><button class="go" id="retry">もう一回</button></div>`;
@@ -167,25 +219,29 @@ function askPass(note) {
 
 // ---- タイトル ----
 function title() {
+  leaveRoom(); showing++;
+  if (/[?&]room=/.test(location.search)) history.replaceState(null, '', location.pathname);
   st.started = false; renderScore();
   app.innerHTML = `<div class="panel center">
     ${MOCK ? '<span class="mock">偽AIで動作中（テスト用）</span>' : ''}
     <div class="msg">手札の単語を2〜3枚、鍋に入れる。<br>AIが合体させて、戦わせて、勝った理由まで書く。</div>
     <p class="sub">先に${WIN_NEED}勝した方の勝ち。何ができるかも、どっちが勝つかも、全部AIしだい。</p>
-    <div class="row" style="justify-content:center"><button class="go" id="m1">CPUと対戦</button><button class="go" id="m2">2人で対戦（1台で交代）</button><button class="ghost" id="dx">図鑑</button></div>
+    <div class="row" style="justify-content:center"><button class="go" id="m1">CPUと対戦</button><button class="go" id="m3">オンライン対戦</button><button class="go" id="m2">2人で対戦（1台で交代）</button><button class="ghost" id="dx">図鑑</button></div>
   </div>`;
   app.querySelector('.panel').prepend(pot([], '', true));
-  $('m1').onclick = () => start('cpu'); $('m2').onclick = () => start('2p'); $('dx').onclick = () => showDex(title);
+  $('m1').onclick = () => start('cpu'); $('m2').onclick = () => start('2p'); $('m3').onclick = () => lobby(); $('dx').onclick = () => showDex(title);
 }
+function resetGame() { Object.assign(st, { wins: [0, 0], results: [], round: 1, started: true }); }
 function start(mode) {
-  Object.assign(st, { mode, names: mode === 'cpu' ? ['あなた', 'CPU'] : ['プレイヤー1', 'プレイヤー2'], wins: [0, 0], results: [], round: 1, started: true });
-  newRound();
+  Object.assign(st, { mode, seat: null, names: mode === 'cpu' ? ['あなた', 'CPU'] : ['プレイヤー1', 'プレイヤー2'] });
+  resetGame(); newRound();
 }
+function deal() { return shuffle([...WORDS]).slice(0, RULES.hand); }
 function newRound() {
+  st.picks = [null, null]; renderScore();
+  if (st.mode === 'online') { st.hands[st.seat] = deal(); return pick(st.seat); }
   const deck = shuffle([...WORDS]);
   st.hands = [deck.slice(0, RULES.hand), deck.slice(RULES.hand, RULES.hand * 2)];
-  st.picks = [null, null];
-  renderScore();
   if (st.mode === 'cpu') {
     const n = RULES.pickMin + Math.floor(Math.random() * (RULES.pickMax - RULES.pickMin + 1));
     st.picks[1] = shuffle([...st.hands[1]]).slice(0, n);
@@ -193,7 +249,7 @@ function newRound() {
   } else pass(0);
 }
 
-// ---- 2人対戦の受け渡し ----
+// ---- 2人対戦（1台）の受け渡し ----
 function pass(p) {
   app.innerHTML = `<div class="panel center"><div class="msg">${esc(st.names[p])}の番</div>
     <p class="sub">${p === 1 ? '相手の手札が見えないように、端末を渡してね。' : '相手に見えないように選んでね。'}</p><button class="go" id="ok">${esc(st.names[p])}です</button></div>`;
@@ -202,10 +258,11 @@ function pass(p) {
 
 // ---- カードを選ぶ ----
 function pick(p) {
-  st.turn = p; st.sel = [];
+  st.sel = [];
+  const who = st.mode === 'online' ? 'あなた' : st.names[p];
   const draw = () => {
     const ws = st.sel.map(i => st.hands[p][i]), ok = ws.length >= RULES.pickMin;
-    app.innerHTML = `<div class="msg">${esc(st.names[p])}：単語を${RULES.pickMin}〜${RULES.pickMax}枚えらんで鍋へ</div>
+    app.innerHTML = `<div class="msg">${esc(who)}：単語を${RULES.pickMin}〜${RULES.pickMax}枚えらんで鍋へ</div>
       <section class="hand" aria-label="手札">${st.hands[p].map((w, i) => `<button class="wc${st.sel.includes(i) ? ' on' : ''}" data-i="${i}" aria-pressed="${st.sel.includes(i)}">${esc(w)}</button>`).join('')}</section>
       <div class="row" style="justify-content:space-between"><span class="sub">何ができるかは、AIが煮込むまでわからない</span><button class="go" id="put" ${ok ? '' : 'disabled'}>鍋に入れる</button></div>`;
     app.insertBefore(pot(ws, ws.length ? (ok ? '？？？' : 'あと1枚') : ''), app.firstChild.nextSibling);
@@ -217,75 +274,254 @@ function pick(p) {
     };
     $('put').onclick = () => {
       st.picks[p] = st.sel.map(i => st.hands[p][i]);
+      if (st.mode === 'online') return onlinePut(st.picks[p]);
       if (st.mode === '2p' && p === 0) pass(1); else cook();
     };
   };
   draw();
 }
 
-// ---- AIで合体・判定 ----
-async function cook() {
-  const all = [...st.picks[0], ...st.picks[1]];
-  app.innerHTML = `<div class="panel center"><div class="msg" id="cm">グツグツ… AIが煮込んでいます</div><p class="sub">合体させて、戦わせて、判定します。数秒かかります</p></div>`;
-  app.firstChild.prepend(pot(all, '', true));
+// ---- AIで合体・判定（CPU戦・1台の2人対戦） ----
+function cooking(words, note) {
+  app.innerHTML = `<div class="panel center"><div class="msg" id="cm">グツグツ… AIが煮込んでいます</div><p class="sub" id="cn">${esc(note || '合体させて、戦わせて、判定します。数秒かかります')}</p></div>`;
+  app.firstChild.prepend(pot(words, '', true));
   const lines = ['グツグツ… AIが煮込んでいます', '何かが形になってきた…', 'なにかが戦い始めた…', 'もうちょっと…'];
-  let k = 0; const tm = setInterval(() => { const m = $('cm'); if (m) m.textContent = lines[++k % lines.length]; }, 2200);
+  let k = 0; const tm = setInterval(() => { const m = $('cm'); if (m) m.textContent = lines[++k % lines.length]; else clearInterval(tm); }, 2200);
+}
+async function cook() {
+  cooking([...st.picks[0], ...st.picks[1]]);
   try {
-    const r = await api('/round', { a: st.picks[0], b: st.picks[1] });
-    clearInterval(tm); show(r);
+    show(await api('/round', { a: st.picks[0], b: st.picks[1] }));
   } catch (e) {
-    clearInterval(tm);
     if (e.code === 'pass') return askPass('合言葉が変わったみたい。');
-    const why = e.code === 'busy' ? 'AIの回数制限にかかった。1分くらい待ってからもう一回。' : e.message;
-    app.innerHTML = `<div class="panel center"><div class="msg">鍋がふきこぼれた</div><p class="sub">${esc(why)}</p>
+    app.innerHTML = `<div class="panel center"><div class="msg">鍋がふきこぼれた</div><p class="sub">${esc(errText(e))}</p>
       <div class="row" style="justify-content:center"><button class="go" id="re">同じカードでもう一回</button><button class="ghost" id="tt">タイトルへ</button></div></div>`;
     $('re').onclick = cook; $('tt').onclick = title;
   }
 }
+const errText = e => e.code === 'busy' ? 'AIの回数制限にかかった。1分くらい待ってからもう一回。' : e.message;
 
-function unitHTML(u, p, ws, win) {
-  return `<div class="unit p${p}${win ? ' win' : ''}"><div class="who">${esc(st.names[p])}</div><div class="nm">${esc(u.name)}</div>
-    <div class="ws">${ws.map(esc).join(' ＋ ')}</div>
-    <div>${esc(u.desc)}</div></div>`;
+// ---- 結果の演出 ----
+function unitShell(p, ws) {
+  return `<div class="unit p${p} ${p ? 'inR' : 'inL'}" id="u${p}"><div class="who">${esc(nameOf(p))}</div><div class="nm"></div>
+    <div class="ws">${ws.map(esc).join(' ＋ ')}</div><div class="desc"></div></div>`;
 }
-
+async function introUnit(p, u, ws) {
+  $('s' + p).innerHTML = unitShell(p, ws);
+  await wait(800);
+  const el = $('u' + p);
+  await type(el.querySelector('.nm'), u.name, 9); shake();
+  await wait(600);
+  await type(el.querySelector('.desc'), u.desc, 22);
+  await wait(readMs(u.desc) - 600);
+}
+let showing = 0; // 演出の途中で別の画面に移ったら止める
 async function show(r) {
-  const [a, b] = r.units;
+  const my = ++showing, alive = () => my === showing;
+  const [a, b] = r.units, W = r.winner;
   const dex = store.get('yaminabeDex', {});
   [[a, st.picks[0]], [b, st.picks[1]]].forEach(([u, ws]) => { dex[[...ws].sort().join('+')] = { ...u, ws, t: Date.now() }; });
   store.set('yaminabeDex', dex);
 
-  app.innerHTML = `${r.mock ? '<p><span class="mock">偽AIの結果（テスト用）</span></p>' : ''}
-    <div class="vs" id="vs">${unitHTML(a, 0, st.picks[0])}<div class="x">VS</div>${unitHTML(b, 1, st.picks[1])}</div>
+  app.innerHTML = `${r.mock ? '<p><span class="mock">偽AIの結果（テスト用）</span></p>' : ''}<p class="tap">画面をタップすると早送り</p>
+    <div class="vs"><div id="s0"></div><div class="x" id="vsx"></div><div id="s1"></div></div>
     <ol class="play" id="play"></ol><div id="vd"></div>`;
-  for (const line of r.play) { const li = document.createElement('li'); li.textContent = line; $('play').append(li); await sleep(1100); }
-  await sleep(400);
+  await introUnit(0, a, st.picks[0]); if (!alive()) return;
+  $('vsx').innerHTML = '<span class="vsStamp">VS</span>'; shake(); await wait(900); if (!alive()) return;
+  await introUnit(1, b, st.picks[1]); if (!alive()) return;
+  banner('ファイト！'); await wait(1500); if (!alive()) return;
 
-  $('vs').innerHTML = `${unitHTML(a, 0, st.picks[0], r.winner === 0)}<div class="x">VS</div>${unitHTML(b, 1, st.picks[1], r.winner === 1)}`;
-  $('vd').innerHTML = `<div class="verdict"><h2>${esc(r.units[r.winner].name)}の勝ち！（${esc(st.names[r.winner])}）</h2>
-    ${r.finisher ? `<div class="fin">決まり手：${esc(r.finisher)}</div>` : ''}<p><b>勝った理由</b><br>${esc(r.reason)}</p></div>`;
-  st.results.push(r.winner); st.wins[r.winner]++;
+  for (let i = 0; i < r.play.length; i++) {
+    const li = document.createElement('li'), last = i === r.play.length - 1;
+    if (last) li.className = 'last';
+    $('play').append(li); li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    await type(li, r.play[i], 16); if (!alive()) return;
+    if (last) { shake(); flash(); } else if (i % 2) shake();
+    await wait(readMs(r.play[i])); if (!alive()) return;
+  }
+
+  banner('決着！'); await wait(1400); if (!alive()) return;
+  const wu = $('u' + W), lu = $('u' + (1 - W));
+  wu.classList.add('win'); wu.insertAdjacentHTML('beforeend', '<span class="winStamp">WIN!</span>'); lu.classList.add('lose');
+  flash(); confetti();
+  $('vd').innerHTML = `<div class="verdict"><h2>${esc(r.units[W].name)}の勝ち！（${esc(nameOf(W))}）</h2>
+    ${r.finisher ? `<div class="fin">決まり手：${esc(r.finisher)}</div>` : ''}<p><b>勝った理由</b><br><span id="why"></span></p></div>`;
+  $('vd').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  await wait(700); if (!alive()) return;
+  await type($('why'), r.reason, 24); if (!alive()) return;
+
+  st.results.push(W); st.wins[W]++;
   renderScore();
   const over = st.wins[0] >= WIN_NEED || st.wins[1] >= WIN_NEED || st.round >= MAX_ROUND;
   $('vd').insertAdjacentHTML('beforeend', `<div class="row" style="justify-content:flex-end"><button class="go" id="nx">${over ? '最終結果へ' : '次のラウンド'}</button></div>`);
+  $('nx').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   $('nx').onclick = () => { if (over) finish(); else { st.round++; newRound(); } };
-  $('nx').focus({ preventScroll: true });
 }
 
 function finish() {
+  showing++;
   const [x, y] = st.wins, w = x > y ? 0 : x < y ? 1 : -1;
-  const t = w < 0 ? '引き分け' : st.mode === 'cpu' ? (w === 0 ? 'あなたの勝ち！' : 'CPUの勝ち…') : `${st.names[w]}の勝ち！`;
-  app.innerHTML = `<div class="panel center"><div class="msg" style="font-size:28px">${esc(t)}</div><p>${x} 対 ${y}。闇鍋はおいしかったですか。</p>
+  const t = w < 0 ? '引き分け' : (st.mode === 'cpu' || st.mode === 'online') ? (w === (st.seat ?? 0) ? 'あなたの勝ち！' : `${st.names[w]}の勝ち…`) : `${st.names[w]}の勝ち！`;
+  app.innerHTML = `<div class="panel center"><div class="msg" style="font-size:30px">${esc(t)}</div><p>${x} 対 ${y}。闇鍋はおいしかったですか。</p><p class="sub" id="fn"></p>
     <div class="row" style="justify-content:center"><button class="go" id="ag">もう一回</button><button class="ghost" id="dx">図鑑</button><button class="ghost" id="tt">タイトルへ</button></div></div>`;
-  $('ag').onclick = () => start(st.mode); $('dx').onclick = () => showDex(finish); $('tt').onclick = title;
+  if (w >= 0 && w === (st.seat ?? 0) && st.mode !== '2p') confetti();
+  $('dx').onclick = () => showDex(finish); $('tt').onclick = title;
+  if (st.mode !== 'online') { $('ag').onclick = () => start(st.mode); return; }
+  ON.phase = 'done';
+  const note = () => { if (ON.room && ON.room.g > st.game && $('fn')) $('fn').textContent = '相手が「もう一回」を押しました。'; };
+  note(); ON.onDone = note;
+  $('ag').onclick = () => onlineAgain();
 }
 
 function showDex(back) {
+  showing++;
   const list = Object.values(store.get('yaminabeDex', {})).sort((p, q) => q.t - p.t);
   app.innerHTML = `<div class="msg">闇鍋図鑑（${list.length}体）</div><p class="sub">これまでに煮えたもの。このブラウザにだけ保存されます。</p>
     <div class="dex">${list.map(u => `<div><b>${esc(u.name)}</b><span class="sub">${u.ws.map(esc).join(' ＋ ')}</span><br>${esc(u.desc ?? u.look)}</div>`).join('') || '<p class="sub">まだ何も煮えていない</p>'}</div>
     <button class="ghost" id="bk">もどる</button>`;
   $('bk').onclick = back;
+}
+
+// ---- オンライン対戦（Firebase。前作と同じプロジェクトの rooms に「yami-番号」で部屋を作る） ----
+// 部屋のデータ：host/guest {uid,name}、g（何試合目か）、picks["g0r1"] = {p0:[単語], p1:[単語]}、results["g0r1"] = AIの結果 か {error}
+// AIを呼ぶのは部屋を作った人（host）だけ。結果を部屋に書き、2人とも同じ結果を見る
+const ON = { db: null, uid: null, ref: null, unsub: null, timer: null, room: null, code: null, phase: 'off', calling: {}, errShown: null, onDone: null };
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const roomKey = () => `g${st.game}r${st.round}`;
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('オンラインの部品を読み込めなかった')); document.head.append(s); });
+}
+async function fbInit() {
+  if (ON.uid) return;
+  if (!FB_CONFIG) throw new Error('オンライン対戦の設定がまだです');
+  if (typeof firebase === 'undefined') for (const m of ['app', 'auth', 'firestore']) await loadScript(`https://www.gstatic.com/firebasejs/10.12.2/firebase-${m}-compat.js`);
+  if (!firebase.apps.length) firebase.initializeApp(FB_CONFIG);
+  ON.db = firebase.firestore();
+  try { ON.db.settings({ experimentalAutoDetectLongPolling: true, merge: true }); } catch {}
+  await firebase.auth().setPersistence(firebase.auth.Auth.Persistence.SESSION); // タブごとに別の人として扱う
+  ON.uid = (await firebase.auth().signInAnonymously()).user.uid;
+}
+function lobby(code = '') {
+  leaveRoom(); st.started = false; renderScore(); showing++;
+  app.innerHTML = `<div class="panel center"><div class="msg">オンライン対戦</div>
+    <label class="field">名前<input class="pass" id="nm" maxlength="12" value="${esc(store.get('yaminabeName', ''))}" placeholder="名前" autocomplete="off"></label>
+    <div class="row" style="justify-content:center"><button class="go" id="mk">部屋を作る</button></div>
+    <p class="sub">または、相手の部屋の番号を入れる</p>
+    <div class="row" style="justify-content:center"><input class="pass" id="cd" maxlength="4" value="${esc(code)}" placeholder="番号（4文字）" autocomplete="off" style="width:180px;text-transform:uppercase"><button class="go" id="jn">入る</button></div>
+    <p class="sub" id="lm"></p><button class="ghost" id="bk">もどる</button></div>`;
+  const name = () => { const n = $('nm').value.trim().slice(0, 12) || 'ななし'; store.set('yaminabeName', n); return n; };
+  const busy = (on, msg = '') => { for (const id of ['mk', 'jn']) $(id).disabled = on; $('lm').textContent = msg; };
+  $('bk').onclick = () => { history.replaceState(null, '', location.pathname); title(); };
+  $('mk').onclick = async () => {
+    busy(true, '部屋を作っています…');
+    try { const c = await createRoom(name()); enterRoom(c); } catch (e) { busy(false, e.message); }
+  };
+  $('jn').onclick = async () => {
+    const c = $('cd').value.trim().toUpperCase(); if (c.length !== 4) return busy(false, '番号は4文字');
+    busy(true, '部屋に入っています…');
+    try { await joinRoom(c, name()); enterRoom(c); } catch (e) { busy(false, e.message); }
+  };
+}
+async function createRoom(name) {
+  await fbInit();
+  for (let i = 0; i < 6; i++) {
+    const code = Array.from({ length: 4 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+    const ref = ON.db.collection('rooms').doc('yami-' + code);
+    const ok = await ON.db.runTransaction(async tx => {
+      if ((await tx.get(ref)).exists) return false;
+      tx.set(ref, { game: 'yaminabe', host: { uid: ON.uid, name }, guest: null, g: 0, picks: {}, results: {}, created: firebase.firestore.FieldValue.serverTimestamp() });
+      return true;
+    });
+    if (ok) return code;
+  }
+  throw new Error('部屋を作れなかった。もう一度試してね');
+}
+async function joinRoom(code, name) {
+  await fbInit();
+  const ref = ON.db.collection('rooms').doc('yami-' + code);
+  await ON.db.runTransaction(async tx => {
+    const sn = await tx.get(ref);
+    if (!sn.exists) throw new Error('その番号の部屋はない');
+    const r = sn.data();
+    if (r.host.uid === ON.uid) return; // 自分の部屋に入り直し
+    if (r.guest && r.guest.uid !== ON.uid) throw new Error('その部屋はもう満員');
+    if (!r.guest) tx.update(ref, { guest: { uid: ON.uid, name } });
+  });
+}
+function enterRoom(code) {
+  leaveRoom();
+  Object.assign(ON, { code, ref: ON.db.collection('rooms').doc('yami-' + code), phase: 'wait-guest', calling: {}, errShown: null, room: null, onDone: null });
+  st.mode = 'online'; st.game = -1;
+  history.replaceState(null, '', location.pathname + '?room=' + code);
+  const link = location.origin + location.pathname + '?room=' + code;
+  app.innerHTML = `<div class="panel center"><div class="msg">部屋ができた</div><div class="code">${esc(code)}</div>
+    <p class="sub">この番号を相手に伝えてね。相手が入ると始まります。</p>
+    <div class="row" style="justify-content:center"><button class="ghost" id="cp">部屋のリンクをコピー</button><button class="ghost" id="lv">やめる</button></div><p class="sub" id="cpm"></p></div>`;
+  $('cp').onclick = async () => { try { await navigator.clipboard.writeText(link); $('cpm').textContent = 'コピーした（合言葉は入っていないので、初めての人には招待リンクも送ってね）'; } catch { $('cpm').textContent = link; } };
+  $('lv').onclick = title;
+  const handle = sn => { if (ON.code === code) onRoom(sn.exists ? sn.data() : null); };
+  ON.unsub = ON.ref.onSnapshot(handle, () => {});
+  // リアルタイム通知が届きにくい回線もあるので、ときどき自分でも取りに行く
+  ON.timer = setInterval(() => ON.ref.get({ source: 'server' }).then(handle).catch(() => {}), 3000);
+}
+function leaveRoom() {
+  if (ON.unsub) ON.unsub(); if (ON.timer) clearInterval(ON.timer);
+  Object.assign(ON, { unsub: null, timer: null, ref: null, code: null, room: null, phase: 'off', onDone: null });
+}
+
+function onRoom(r) {
+  if (!r) { app.innerHTML = `<div class="panel center"><div class="msg">部屋が見つからない</div><button class="go" id="tt">タイトルへ</button></div>`; $('tt').onclick = title; leaveRoom(); return; }
+  ON.room = r;
+  st.seat = r.host.uid === ON.uid ? 0 : 1;
+  if (!r.guest) return; // 相手待ち（画面はそのまま）
+  st.names = [r.host.name, r.guest.name];
+  // 新しい試合の始まり（最初の試合、または「もう一回」）。演出の途中では割りこまない
+  if (r.g > st.game && (ON.phase === 'wait-guest' || ON.phase === 'again')) {
+    st.game = r.g; resetGame(); ON.phase = 'pick'; ON.errShown = null;
+    return newRound();
+  }
+  if (r.g > st.game && ON.phase === 'done' && ON.onDone) ON.onDone();
+  if (r.g !== st.game) return;
+  const key = roomKey(), p = r.picks?.[key] || {}, res = r.results?.[key];
+  // AIを呼ぶのは host だけ
+  if (st.seat === 0 && p.p0 && p.p1 && !res && !ON.calling[key]) hostCall(key, p.p0, p.p1);
+  if (ON.phase !== 'wait-result') return;
+  if (res && !res.error) {
+    ON.phase = 'show'; st.picks = [p.p0, p.p1];
+    return show(res);
+  }
+  if (res && res.error) {
+    if (ON.errShown === key) return; ON.errShown = key;
+    app.innerHTML = `<div class="panel center"><div class="msg">鍋がふきこぼれた</div><p class="sub">${esc(res.error)}</p>
+      ${st.seat === 0 ? '<button class="go" id="re">もう一回AIに聞く</button>' : '<p class="sub">部屋を作った人が、やり直すのを待っています…</p>'}<button class="ghost" id="lv">部屋を出る</button></div>`;
+    if ($('re')) $('re').onclick = async () => { ON.errShown = null; ON.calling[key] = false; waitScreen(); await ON.ref.update({ ['results.' + key]: firebase.firestore.FieldValue.delete() }); };
+    $('lv').onclick = title;
+    return;
+  }
+  if ($('wm')) $('wm').textContent = p.p0 && p.p1 ? '2人とも鍋に入れた！ AIが煮込んでいます…' : '相手が選ぶのを待っています…';
+}
+async function hostCall(key, a, b) {
+  ON.calling[key] = true;
+  let out;
+  try { out = await api('/round', { a, b }); } catch (e) { out = { error: errText(e) }; }
+  try { await ON.ref.update({ ['results.' + key]: out }); } catch { ON.calling[key] = false; }
+}
+function waitScreen() {
+  cooking(st.picks[st.seat] || [], '');
+  $('cn').id = 'wm';
+}
+async function onlinePut(ws) {
+  ON.phase = 'wait-result'; waitScreen();
+  try { await ON.ref.update({ [`picks.${roomKey()}.p${st.seat}`]: ws }); }
+  catch (e) { $('wm').textContent = '送れなかった：' + e.message; return; }
+  if (ON.room) onRoom(ON.room);
+}
+async function onlineAgain() {
+  ON.phase = 'again';
+  app.innerHTML = `<div class="panel center"><div class="msg">相手を待っています…</div><button class="ghost" id="lv">部屋を出る</button></div>`;
+  $('lv').onclick = title;
+  if (ON.room.g > st.game) return onRoom(ON.room); // 相手が先に押していた
+  try { await ON.ref.update({ g: st.game + 1 }); } catch (e) { app.querySelector('.msg').textContent = 'うまく送れなかった：' + e.message; }
 }
 
 boot();
